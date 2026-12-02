@@ -157,6 +157,9 @@ class Scenario:
     # ``minerals_form`` false keeps every mineral from forming; ``energy`` gives the catabolic energy of the
     # chemosynthetic reactions at each step (see catabolic.py)
     redox_apart: bool = False
+    # ``sulfate_apart`` holds only sulfide apart from sulfate (no sulfate reduction, no sulfide oxidation) while every
+    # other couple (H2-O2, Fe(III)-Fe(II), ...) stays at equilibrium, so H2 from iron oxidation is not spent on sulfate
+    sulfate_apart: bool = False
     minerals_form: bool = True
     energy: bool = False
     # a free gas phase (CO2, CH4, H2O, H2, H2S, N2 ...) forms when the dissolved gases' fugacities add
@@ -660,7 +663,8 @@ class Scenario:
         for flag, what in ((self.evaporating, "evaporation"),
                            (self.mixing, "mixing in a second fluid"), (self.follow_phase != "whole", "following the brine or vapour"),
                            (self.uncertainty_runs > 0, "uncertainty bands"),
-                           (self.redox_apart, "holding redox apart"), (not self.minerals_form, "keeping minerals from forming"),
+                           (self.redox_apart, "holding redox apart"), (self.sulfate_apart, "holding sulfate apart"),
+                           (not self.minerals_form, "keeping minerals from forming"),
                            (self.energy, "catabolic energy")):
             if flag:
                 out.append(f"{what} is not available in a column yet; turn it off for a transport run")
@@ -735,6 +739,8 @@ class Scenario:
             text = text.replace(f" ({self._how()}", f", with isotopes ({self._how()}")
         if self.redox_apart:
             text = text.replace(f" ({self._how()}", f", redox couples held apart ({self._how()}")
+        elif self.sulfate_apart:
+            text = text.replace(f" ({self._how()}", f", sulfate held apart from sulfide ({self._how()}")
         if not self.minerals_form:
             text = text.replace(f" ({self._how()}", f", no minerals forming ({self._how()}")
         if self.energy:
@@ -983,7 +989,7 @@ def _coerce(key: str, value: Any) -> Any:
         if low not in MIX_SPACINGS:
             raise ValueError(f"'{value}' is not ratio or temperature")
         return low
-    if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "minerals_form",
+    if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "sulfate_apart", "minerals_form",
                "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami"):
         if isinstance(value, str):
             low = value.strip().lower()
@@ -1523,6 +1529,8 @@ FIELD_HELP = {
     "redox_apart": "false (default): redox couples react to equilibrium; true: H2, sulfide, methane, Fe(III) and nitrate "
                    "are each held apart from O2, sulfate, carbonate, Fe(II) and ammonia, so a mixture keeps its redox "
                    "disequilibrium (no electron transfer)",
+    "sulfate_apart": "false (default): sulfate and sulfide reach equilibrium; true: sulfide is held apart from sulfate "
+                     "(no sulfate reduction) while H2, Fe(III)-Fe(II) and the other couples stay at equilibrium",
     "minerals_form": "true (default): supersaturated minerals precipitate; false: no mineral forms (conservative mixing)",
     "energy": "false (default); true: the Gibbs energy of chemosynthetic reactions (H2, sulfide, methane and Fe(II) "
               "oxidation, methanogenesis, sulfate reduction, anaerobic methane oxidation) and the energy they make "

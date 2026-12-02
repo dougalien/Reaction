@@ -599,6 +599,10 @@ class Engine:
         # start, so that every redox species is counted in its own column
         ligands = [e.species for e in sc.fluid_analysis().entries if e.species in ORGANIC_LIGANDS]
         inter = redox_intermediates(db, list(REDOX_APART) + ligands) if sc.redox_apart else []
+        sulfate_only = sc.sulfate_apart and not sc.redox_apart
+        if sulfate_only:
+            # only the sulfur species in between sulfide and sulfate (thiosulfate, polysulfides, pyrite ...)
+            inter = [s for s in redox_intermediates(db, ["H2S"]) if "SO4-2" in db.species[s].reaction]
         sp0, fluid_notes = self.starting_fluid(sc, inter)
         inflow = None
         if sc.transport and sc.pore_fluid and sc.pore_fluid != sc.fluid:
@@ -640,6 +644,12 @@ class Engine:
                 raise ValueError("holding redox apart needs fluids whose redox state is tracked (dissolved O2 or "
                                  "H2, air, log fO2, Eh or pe)")
             hold += [h for h, partner in REDOX_APART.items() if h not in hold and (partner is None or partner in basis)]
+        elif sulfate_only:
+            if "O2(g)" not in basis or "SO4-2" not in basis:
+                raise ValueError("holding sulfate apart needs a fluid with sulfate whose redox state is tracked "
+                                 "(dissolved O2 or H2, air, log fO2, Eh or pe)")
+            if "H2S" not in hold:
+                hold.append("H2S")
         blocked = {b.lower() for b in sc.blocked_minerals}
         mixes = [ss for ss in solid_solution_table() if ss.name not in blocked] \
             if sc.solid_solutions and sc.minerals_form else []
@@ -648,10 +658,11 @@ class Engine:
                         gas_phase=sc.gas_phase, hold_apart=hold, solid_solutions=mixes,
                         sorption=sorb if sorb.active else None,
                         suppress=list(inter) + organic_held_apart(db, hold))
-        bulk0 = bulk_over(system, sp0) if sc.redox_apart else dict(sp0.component_totals)
+        apart = sc.redox_apart or sulfate_only
+        bulk0 = bulk_over(system, sp0) if apart else dict(sp0.component_totals)
         for b in basis:
             bulk0.setdefault(b, TRACE)                   # a trace, so the solution has a start
-        if sc.redox_apart:                               # each held column too, and O2 in a reduced fluid
+        if apart:                               # each held column too, and O2 in a reduced fluid
             bulk0 = {k: v if k in (WATER, PROTON) else max(v, TRACE) for k, v in bulk0.items()}
         t0 = sp0.temperature_c
         if sorb.exchange_eq > 0 or sorb.edges:
@@ -950,7 +961,7 @@ class Engine:
                 notes.append(note)
         reactants = self._reactants(system, sc, self._reactant_names(sc), n, notes)
         if mix is not None:          # the second fluid, per kg of its water, as one more reactant
-            totals = bulk_over(system, mix) if sc.redox_apart else mix.component_totals
+            totals = bulk_over(system, mix) if (sc.redox_apart or sc.sulfate_apart) else mix.component_totals
             composition = {k: v for k, v in totals.items() if k in system.basis}
             reactants.append(Reactant(f"mix:{sc.mix_with}", composition, sc.mix_ratio,
                                       (sc.mix_ratio / (last * step), 0.0, 0.0)))
@@ -1580,6 +1591,12 @@ def redox_notes(sc: Scenario) -> list[str]:
                    "faster than the redox reactions (which are slow without microbes below about 100-150 C). "
                    "Species in between (thiosulfate, polysulfides, organic acids, nitrite, N2) are left out. "
                    "Acid-base and complexing reactions still reach equilibrium.")
+    elif sc.sulfate_apart:
+        out.append("Sulfate held apart: sulfide keeps its own total, apart from sulfate, so sulfate is neither reduced "
+                   "(by H2, Fe(II) or methane) nor made from sulfide, as when sulfate reduction is too slow without "
+                   "microbes; H2, O2, Fe(III), Fe(II) and the other couples still reach equilibrium, so iron oxidation "
+                   "to magnetite still makes H2. Sulfur species in between (thiosulfate, polysulfides, pyrite) are "
+                   "left out.")
     if not sc.minerals_form:
         out.append("No minerals form: the fluid keeps everything it carries even where a mineral is supersaturated "
                    "(the saturation indices show which ones are).")
