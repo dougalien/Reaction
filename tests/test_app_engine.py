@@ -429,3 +429,18 @@ def test_seawater_altering_basalt_glass_at_350_c(engine):
     assert fo2[0] > -2 and fo2[-1] < -30                       # the rock reduces the seawater
     st = res["modes"]["static"]["minerals"]
     assert st["anhydrite"][0] > 0.005 and st["anhydrite"][-1] < 1e-9   # anhydrite gives way
+
+
+def test_sulfate_apart_keeps_sulfate_while_olivine_iron_makes_h2(engine):
+    # seawater reacting with Fo90 at 250 C: at equilibrium H2 reduces the sulfate to sulfide; with sulfate held
+    # apart the sulfate stays, no sulfide mineral forms, and the H2 that magnetite formation makes stays dissolved
+    card = Scenario(fluid="deep_seawater", t_start_c=250.0, t_end_c=250.0, p_start_bar=500.0, p_end_bar=500.0,
+                    steps=5, reactants=[{"name": "olivine fo90", "amount": 200.0, "unit": "g"}])
+    runs = {apart: engine.run(card.changed({"sulfate_apart": apart})[0])["modes"]["static"] for apart in (False, True)}
+    so4 = {a: runs[a]["species"]["SO4-2"][-1] for a in runs}
+    assert so4[True] > 10 * so4[False] and so4[True] > 1e-3
+    assert runs[False]["minerals"]["pyrite"][-1] > 1e-3          # the sulfate went to pyrite at equilibrium
+    for sulfide in ("pyrrhotite", "pyrite"):
+        assert max(v or 0.0 for v in runs[True]["minerals"].get(sulfide, [0.0])) < 1e-12
+    assert runs[True]["minerals"]["magnetite"][-1] > 1e-2
+    assert runs[True]["species"]["H2"][-1] > 100 * runs[False]["species"]["H2"][-1]
