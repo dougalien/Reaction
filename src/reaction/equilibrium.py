@@ -294,6 +294,65 @@ class _SolidMix:
         return 0.0
 
 
+class _SiteMix(_SolidMix):
+    """A solid solution with ideal mixing on two or more kinds of sites (``ss.site_model``).  The activity of
+    endmember i is a_i = prod_s prod_j (X_sj / X_sj,i)^m_sij over the ions j on site s (m_sij of them in i, X_sj,i
+    their fraction in pure i), so a pure endmember has activity 1.  At equilibrium a_i(x) = Q_i/K_i; written
+    as x_i = (Q_i/K_i / psi_i)^(1/n_i) with psi_i = a_i / x_i^n_i, n_i the number of ions in i that the first
+    endmember does not hold (the exponent of the dilute limit), so psi is close to 1 and is updated outside
+    the Newton iteration like a fugacity coefficient.  With only the first endmembers of one site present
+    (chrysotile and greenalite) psi = 1 and this is the ideal model on that site."""
+
+    def __init__(self, model: AqueousModel, ss, idx: list[int]):
+        super().__init__(model, ss, idx)
+        occ = dict(ss.site_model)
+        sites = sorted({site for m in occ.values() for site, _ in m})
+        host = {site: {ion for ion, _ in ions} for site, ions in occ[ss.endmembers[0]]}
+        cols, size = [], {}
+        for site in sites:
+            for m in occ.values():
+                for st, ions in m:
+                    if st == site:
+                        size[site] = sum(c for _, c in ions)
+                        cols += [(site, ion) for ion, _ in ions if (site, ion) not in cols]
+        self.cols, self.size = cols, np.array([size[st] for st, _ in cols])
+        self.occ = np.zeros((len(self.names), len(cols)))
+        for i, nm in enumerate(self.names):
+            for st, ions in occ[nm]:
+                for ion, c in ions:
+                    self.occ[i, cols.index((st, ion))] = c
+        ref = np.where(self.occ > 0, self.occ / self.size, 1.0)
+        self.ln_ref = (self.occ * np.log(ref)).sum(axis=1)
+        n = np.array([sum(c for st, ions in occ[nm] for ion, c in ions if ion not in host.get(st, ()))
+                      for nm in self.names])
+        self.n = np.where(n > 0, n, max(size.values()))
+        self.expo = self.comp / self.n[:, None]
+        self.logk = model.logk_ph[idx] / self.n
+        self.log_phi = np.zeros(len(self.names))
+
+    def ln_activity(self, p: np.ndarray) -> np.ndarray:
+        """ln a_i at endmember proportions ``p`` (summing to 1)."""
+        X = (p @ self.occ) / self.size                         # site fraction of each (site, ion)
+        lnX = np.log(np.maximum(X, 1e-300))
+        return self.occ @ lnX - self.ln_ref
+
+    def fractions(self, u: np.ndarray) -> np.ndarray:
+        return np.exp(np.clip(self.expo @ u - LN10 * (self.logk + self.log_phi), -600.0, 50.0))
+
+    def update_phi(self, u: np.ndarray) -> float:
+        """psi for the composition at ``u``, iterated to a fixed point there; returns the largest change."""
+        start = self.log_phi.copy()
+        for _ in range(500):
+            x = self.fractions(u)
+            p = x / x.sum()
+            new = (self.ln_activity(p) - self.n * np.log(np.maximum(p, 1e-300))) / (self.n * LN10)
+            step = new - self.log_phi
+            self.log_phi = self.log_phi + 0.5 * step
+            if float(np.max(np.abs(step))) < 1e-13:
+                break
+        return float(np.max(np.abs(self.log_phi - start)))
+
+
 class _Solve:
     """Joint Newton solution for a fixed mineral assemblage (and the gas phase, if present)."""
 
@@ -652,7 +711,7 @@ def equilibrate(system: System, temperature_c: float, bulk: dict[str, float], *,
     for ss in system.solid_solutions:
         idx = [phase_index[e] for e in ss.endmembers if e in phase_index and phase_index[e] in allowed_set]
         if len(idx) >= 2:
-            ss_mixes.append(_SolidMix(model, ss, idx))
+            ss_mixes.append((_SiteMix if ss.site_model else _SolidMix)(model, ss, idx))
     # minerals given starting amounts (a reactant that has just been converted) win ties against
     # earlier minerals with the same saturation condition
     hinted = [a for a in assemblage if model.ph_names[a] in (amounts or {})]
@@ -811,6 +870,9 @@ def equilibrate(system: System, temperature_c: float, bulk: dict[str, float], *,
             if gas.fractions(last["u"]).sum() > 1.0 + 1e-9:     # bubbles form
                 on[gas] = 1e-6 * scale_b
                 continue
+        for mx in ss_mixes:
+            if mx not in on and isinstance(mx, _SiteMix):
+                mx.update_phi(last["u"])
         ss_over = [(float(mx.fractions(last["u"]).sum()), k) for k, mx in enumerate(ss_mixes)
                    if mx not in on and mx not in mix_blocked]
         ss_over = [c for c in ss_over if c[0] > 1.0 + 1e-9]

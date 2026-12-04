@@ -1,0 +1,18 @@
+# Solid solutions mixed on two kinds of sites (ideal mixing of ions on each site; the activity of an endmember is
+# the product over its sites of (site fraction)^multiplicity, normalised so that the pure endmember has activity 1).
+# Used in place of the one-site entry of solid_solutions.tsv when the card asks for it.
+# serpentine with Fe(III): 3 octahedral (M) and 2 tetrahedral (T) sites per Si2O5(OH)4 formula.  Fe3+ enters by the
+# Tschermak-type coupled substitution Mg + Si = Fe3+(M) + Fe3+(T) (Mg-cronstedtite) and by the octahedral-vacancy
+# substitution 3 Fe2+ = 2 Fe3+ + vacancy (hisingerite, the "Fe3+ serpentine" formula of Klein et al. 2009 and
+# Malvoisin et al. 2012 Part 1, App. A).  Both endmembers' data: OBIGT LS20 = Leong and Shock (2020, Am. J. Sci.
+# 320, 185-235, their Table 3; their Table A2 gives the data sources and was not read).  Evans (2008, J. Petrol.
+# 49, 1873) and McCollom et al. (2022, GCA 335, 98) report Fe3+ on both sites in serpentine.
+solid_solution	variant	endmember	site	occupancy
+serpentine	fe3	chrysotile	M	Mg:3
+serpentine	fe3	chrysotile	T	Si:2
+serpentine	fe3	greenalite	M	Fe2:3
+serpentine	fe3	greenalite	T	Si:2
+serpentine	fe3	Mg-cronstedtite	M	Mg:2,Fe3:1
+serpentine	fe3	Mg-cronstedtite	T	Fe3:1,Si:1
+serpentine	fe3	hisingerite	M	Fe3:2,Va:1
+serpentine	fe3	hisingerite	T	Si:2
