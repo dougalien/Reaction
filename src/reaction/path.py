@@ -14,6 +14,13 @@ As in EQ6, a mineral stays in the equilibrium system while it grows and is moved
 never back-reacts, so the fluid follows exactly the path of continuous removal, and the amount
 reported for each mineral is what has formed since it was last removed.
 
+With ``zoned`` the solids formed at each point are taken out of the equilibrium system after that point
+(they stay in the rock and are reported, but never react again), so each increment keeps the composition
+it grew with and later fluid sees only what grows next: the end-member formulation of kinetic solid
+solutions in Lichtner (2015, SAND2015-7985, sect. 2.4-2.5), where a solid solution grows at the
+composition set by the fluid at that moment and is not re-equilibrated.  Unlike flow-through, the fluid
+and any gas stay.  The zoning is resolved only as finely as the points of the run.
+
 A reactant with a rate law is *kinetic*: reaction progress is then time in seconds, and the moles it
 has reacted follow d(reacted)/dt = rate(state), where the rate depends on the fluid it is in (see
 `kinetics.py`).  The amounts are advanced implicitly (backward Euler: the rate is taken at the end of
@@ -90,6 +97,7 @@ class PathPoint:
     removed: dict[str, float] = field(default_factory=dict)   # flow-through: moles left behind so far
     rates: dict[str, float] = field(default_factory=dict)     # kinetic reactants: units per second
     before_vent: EquilibriumState | None = None                # flow-through: the state with its gas, before venting
+    removed_solutions: dict[str, dict[str, float]] = field(default_factory=dict)   # removed solid solutions' endmembers
 
     @property
     def speciation(self) -> Speciation:
@@ -158,6 +166,7 @@ class ReactionPath:
                  suppress_minerals: Sequence[str] = (),
                  flow_through: bool = False,
                  flush: float = 0.0,
+                 zoned: bool = False,
                  no_precipitation: bool = False,
                  saturation_tol: float = 1e-6,
                  kinetic_tol: float = 0.03,
@@ -176,6 +185,7 @@ class ReactionPath:
         if not 0.0 <= flush <= 1.0:
             raise ValueError("flush: the fraction of the fluid displaced at each step must be 0 to 1")
         self.flush = flush
+        self.zoned = zoned
         self._flushed: dict[str, float] = {}       # net moles of each component the flushing brought in
         self._fluid0: dict[str, float] | None = None
         self.no_precipitation = no_precipitation
@@ -188,6 +198,7 @@ class ReactionPath:
         self._transferred: set[str] = set()
         self._removed: dict[str, float] = {}
         self._removed_members: dict[str, float] = {}    # endmembers of the solid solutions left behind
+        self._removed_ss: dict[str, dict[str, float]] = {}   # the same, by solid solution (for reporting)
         self._stopped: dict[str, float] = {}      # flow-through: saturated reactants, moles reacted
         self.kinetic = [r for r in self.reactants if r.kinetic]
         # kinetic amounts reacted at the two ends of the current step; in between, a straight line
@@ -240,6 +251,25 @@ class ReactionPath:
                             buffers=self.buffers, minerals=[n for n in present if n in eligible],
                             amounts=converted, eligible=eligible, guess=guess)
         return state, reacted
+
+    def _set_aside(self, xi: float, state: EquilibriumState) -> EquilibriumState:
+        """Zoned: take the solids formed so far out of the equilibrium system (a converted reactant
+        mineral stays in it); the fluid is solved again without them."""
+        converted = {r.mineral for r in self.reactants if r.mineral and r.name in self._transferred}
+        moved = False
+        for name, moles in state.minerals.items():
+            if name in converted or moles <= 0.0:
+                continue
+            self._removed[name] = self._removed.get(name, 0.0) + moles
+            moved = True
+        for name, members in state.solid_solutions.items():
+            self._removed[name] = self._removed.get(name, 0.0) + sum(members.values())
+            zone = self._removed_ss.setdefault(name, {})
+            for member, moles in members.items():
+                self._removed_members[member] = self._removed_members.get(member, 0.0) + moles
+                zone[member] = zone.get(member, 0.0) + moles
+            moved = True
+        return self._solve(xi, state)[0] if moved else state
 
     # ---- kinetic reactants ------------------------------------------------------------------------
     def _kinetic_reacted(self, xi: float) -> dict[str, float]:
@@ -511,6 +541,8 @@ class ReactionPath:
                 self._removed[name] = self._removed.get(name, 0.0) + st_p.solids.get(name, 0.0)
                 for member, moles in st_p.solid_solutions.get(name, {}).items():
                     self._removed_members[member] = self._removed_members.get(member, 0.0) + moles
+                    zone = self._removed_ss.setdefault(name, {})
+                    zone[member] = zone.get(member, 0.0) + moles
                 st_p, _ = self._solve(peak, st_p)
                 if peak >= xi1:
                     return st_p, self._solve(xi1, st_p)[1]
@@ -562,7 +594,7 @@ class ReactionPath:
         ``guess`` warm-starts the first point (a solved state, or the starting fluid's speciation); ``step_hint`` is the kinetic step to try first (a run
         that goes on from where another stopped passes the last one's ``step_hint``)."""
         self._transferred, self._removed, self._stopped = set(), {}, {}
-        self._removed_members, self._split_off = {}, {}
+        self._removed_members, self._split_off, self._removed_ss = {}, {}, {}
         self._flushed, self._fluid0 = {}, None
         n_kin = {r.name: 0.0 for r in self.kinetic}
         self._span = (0.0, n_kin, 0.0, n_kin)
@@ -615,7 +647,10 @@ class ReactionPath:
             state, xi_prev = new, xi
             points.append(PathPoint(xi, self._temperature(xi), state.speciation.pressure_bar,
                                     state, reacted, tuple(sorted(self._transferred)),
-                                    dict(self._removed), self._kinetic_rates(state, n_kin), before_vent))
+                                    dict(self._removed), self._kinetic_rates(state, n_kin), before_vent,
+                                    {k: dict(v) for k, v in self._removed_ss.items()} if self.zoned else {}))
+            if self.zoned:
+                state = self._set_aside(xi, state)
             if self.flush:
                 # the point shows the fluid the step reacted with; then fresh starting fluid displaces it
                 if self._fluid0 is None:

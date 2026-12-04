@@ -79,6 +79,32 @@ def test_flow_through_keeps_mass(engine):
     assert chlorite and chlorite[-1] > 0 and all(b >= a * (1 - 1e-6) for a, b in zip(chlorite, chlorite[1:]))
 
 
+def _olivine_card(**extra):
+    """Fo91 in near-pure water at 300 C and 500 bar, 2.5 kg per kg water (Malvoisin et al. 2012 capsules)."""
+    return Scenario(fluid="custom", analysis="Na 0.0001\nCl 0.0001\nH2 0.000001", units="molal", ph=7.0,
+                    t_start_c=300.0, t_end_c=300.0, p_start_bar=500.0, p_end_bar=500.0, steps=6,
+                    activity_model="bgamma", solid_solutions=True, isotopes=False,
+                    reactants=[{"name": "olivine fo91", "amount": 2500.0, "unit": "g"}], **extra)
+
+
+def test_zoned_solids_keep_mass_and_zones(engine):
+    """Zoned: earlier solids stop reacting, so the iron adds up, the mean composition differs from the newest
+    zone, and more iron ends in magnetite than when every zone re-equilibrates with the H2-rich fluid."""
+    fe = 2500.0 / (0.91 * engine.db.molecular_weight("forsterite") + 0.09 * engine.db.molecular_weight("fayalite")) * 0.18
+    static = engine.run(_olivine_card())["modes"]["static"]
+    zoned = engine.run(_olivine_card(zoned_solids=True))["modes"]["static"]
+    for run in (static, zoned):
+        mag, bru, srp = (run["minerals"][k][-1] for k in ("magnetite", "ferroan brucite", "serpentine"))
+        held = (3 * mag + bru * run["composition"]["ferroan brucite:ferrous hydroxide"][-1]
+                + 3 * srp * run["composition"]["serpentine:greenalite"][-1])
+        assert held == pytest.approx(fe, rel=1e-3)
+    assert "rim serpentine:greenalite" in zoned["composition"] and "rim serpentine:greenalite" not in static["composition"]
+    assert zoned["composition"]["rim serpentine:greenalite"][-1] > zoned["composition"]["serpentine:greenalite"][-1]
+    assert zoned["minerals"]["magnetite"][-1] > 1.2 * static["minerals"]["magnetite"][-1]
+    # the first step has nothing earlier to set aside: both agree there
+    assert zoned["minerals"]["magnetite"][1] == pytest.approx(static["minerals"]["magnetite"][1], rel=1e-6)
+
+
 def test_chat():
     ch = interpret_rules("react seawater with basalt at 350 C with solid solutions", Scenario()).scenario_changes
     assert ch["solid_solutions"] is True

@@ -184,6 +184,11 @@ class Scenario:
     # olivine (with kinetics): the Avrami reaction-progress law of Malvoisin et al. (2012, eqs. A1-A2), the grain
     # radius from the surface area as smooth spheres of 3.3 g/cm3, instead of their initial rate on a shrinking surface
     olivine_avrami: bool = False
+    # zoned solids: the minerals and solid solutions formed at each step stay in the rock but are taken out of
+    # the equilibrium, so they keep the composition they grew with and do not react again (Lichtner 2015,
+    # SAND2015-7985, kinetic solid solutions); the fluid and gas stay, unlike flow-through.  Solid-solution
+    # compositions are then the mean of all zones, with the newest zone also given ("rim")
+    zoned_solids: bool = False
     # read the pressure as depth in seawater (about 10 m per bar) and plot the kinetic run against it, for
     # a shell sinking through the water column
     depth_axis: bool = False
@@ -990,7 +995,7 @@ def _coerce(key: str, value: Any) -> Any:
             raise ValueError(f"'{value}' is not ratio or temperature")
         return low
     if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "sulfate_apart", "minerals_form",
-               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami"):
+               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids"):
         if isinstance(value, str):
             low = value.strip().lower()
             if low in ("true", "yes", "on", "1", "allowed", "allow"):
@@ -1512,6 +1517,8 @@ FIELD_HELP = {
             "are removed and cannot redissolve; flush = the solids stay and fresh starting fluid displaces "
             "the fluid after each step (Bethke's flush model; a shell sinking through the ocean); both = "
             "static and flow-through for comparison",
+    "zoned_solids": "true = each step's minerals and solid solutions stay in the rock but no longer react, so "
+                    "solid solutions keep the composition of each zone (Lichtner 2015); the fluid stays",
     "flush_fraction": "flush mode: the fraction of the fluid displaced by fresh starting fluid after each step "
                       "(1 = all of it, default)",
     "blocked_minerals": "list of mineral names that may not precipitate (kinetically blocked)",
