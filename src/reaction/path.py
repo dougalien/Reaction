@@ -72,6 +72,12 @@ class Reactant:
     # reaction progress per second, as a function of the moles reacted, when progress is not time: a
     # sinking particle's speed (m/s), with progress the depth it has fallen; None = progress is time
     speed: Callable[[float], float] | None = None
+    # a mineral that nucleates (rate law with ``nucleation_rate``): its surface is that of ``particles`` equal
+    # spheres (the seed's, plus the nuclei formed so far) holding its volume, m3 per mole ``molar_volume``
+    particles: float | None = None
+    molar_volume: float = 0.0
+    nuclei: float = 0.0
+    nuclei_volume: float = 0.0            # m3: the critical nuclei, before they grow
 
     @property
     def kinetic(self) -> bool:
@@ -79,6 +85,10 @@ class Reactant:
 
     def surface(self, reacted: float) -> float:
         left = self.amount - reacted
+        if self.particles is not None:
+            n = self.particles + self.nuclei
+            v = max(left, 0.0) * self.molar_volume + self.nuclei_volume
+            return (36.0 * math.pi * n) ** (1.0 / 3.0) * v ** (2.0 / 3.0) if n > 0 and v > 0 else 0.0
         return self.area * (left / self.amount) ** self.area_exponent if left > 0 and self.amount > 0 else 0.0
 
     def reacted(self, xi: float) -> float:
@@ -459,10 +469,31 @@ class ReactionPath:
             self._span = (x, n, x + h, n1)
             st, reacted = self._advance(x, st, x + h)
             x, n = x + h, n1
+            if self._nucleate(st, n, h) and err < 0.25:
+                err = 0.5                       # many new nuclei: do not lengthen the next step
             if err < 0.25:
                 h *= 2.0
         self._dt_hint = h
         return st, reacted, n
+
+    def _nucleate(self, state: EquilibriumState, reacted: dict[str, float], dt: float) -> bool:
+        """New nuclei over a step just taken, at the nucleation rate of the state at its end (explicit, like an
+        operator split), on the surface of the other kinetic minerals as substrate.  Returns True when the
+        nuclei grew by more than half (the next step is then not lengthened)."""
+        big = False
+        for r in self.kinetic:
+            rate = getattr(r.rate_law, "nucleation_rate", None)
+            if rate is None or r.particles is None:
+                continue
+            substrate = sum(o.surface(reacted.get(o.name, 0.0)) for o in self.kinetic if o is not r)
+            sat = state.speciation.saturation.get(r.mineral) if r.mineral else None
+            j, v_nucleus = rate(state.speciation, substrate, sat)
+            new = j * dt
+            if new > 0.0:
+                big = big or new > 0.5 * (r.particles + r.nuclei)
+                r.nuclei += new
+                r.nuclei_volume += new * v_nucleus
+        return big
 
     def _peak(self, mineral: str, xi0: float, st0: EquilibriumState, xi1: float) -> float:
         """Reaction progress in [xi0, xi1] where the amount of ``mineral`` is largest (Brent's method:
@@ -597,6 +628,8 @@ class ReactionPath:
         self._removed_members, self._split_off, self._removed_ss = {}, {}, {}
         self._flushed, self._fluid0 = {}, None
         n_kin = {r.name: 0.0 for r in self.kinetic}
+        for r in self.kinetic:
+            r.nuclei, r.nuclei_volume = 0.0, 0.0
         self._span = (0.0, n_kin, 0.0, n_kin)
         self._dt_hint = step_hint
         self._halvings = 0

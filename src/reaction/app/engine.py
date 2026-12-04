@@ -825,11 +825,15 @@ class Engine:
                                                        else sc.shell_area_exponent if shell else 2.0 / 3.0),
                                         speed=speed))
         if sc.kinetics and sc.kinetic_magnetite:
-            law = magnetite_deposition(sc.magnetite_e_kj)
+            law = magnetite_deposition(sc.magnetite_e_kj, sc.magnetite_sigma_mj)
             mw = self.db.molecular_weight("magnetite")
             seed = sc.magnetite_seed_g / mw
             area = 6.0 / (5.2e6 * sc.magnetite_seed_um * 1e-6) * sc.magnetite_seed_g   # m2: spheres, 5.2 g/cm3
-            out.append(mineral_reactant(system, "magnetite", seed, rates=(0.0, 0.0, 0.0), rate_law=law, area=area))
+            mag = mineral_reactant(system, "magnetite", seed, rates=(0.0, 0.0, 0.0), rate_law=law, area=area)
+            if sc.magnetite_sigma_mj > 0:            # the seed as spheres of its size, nuclei added to them
+                mag.molar_volume = law.molar_volume
+                mag.particles = seed * law.molar_volume / (math.pi / 6.0 * (sc.magnetite_seed_um * 1e-6) ** 3)
+            out.append(mag)
             if notes is not None:
                 temps = [t for t, _p in sc.points()]
                 notes.append(f"Kinetic magnetite: {', '.join(KINETIC_MAGNETITE_BLOCKS)} kept from forming (no rates "
@@ -837,6 +841,10 @@ class Engine:
                              f"Magnetite grows from a seed of {sc.magnetite_seed_g:g} g ({sc.magnetite_seed_um:g} um "
                              f"spheres, {area:.3g} m2) at a deposition rate, {law.source}; activation energy "
                              f"{sc.magnetite_e_kj:g} kJ/mol" + (" (none measured: kp held constant)" if not sc.magnetite_e_kj else "")
+                             + (f"; nucleation on the other kinetic minerals after Steefel and Van Cappellen (1990, "
+                                f"Appendix II; a 3 A, K_ad 100, G_a 71 kJ/mol, their simulation values) with an "
+                                f"interfacial energy of {sc.magnetite_sigma_mj:g} mJ/m2 (given on the card; no "
+                                f"measured value for magnetite)" if sc.magnetite_sigma_mj > 0 else "; no nucleation")
                              + ("" if max(abs(t - 297.0) for t in temps) <= 25.0 else
                                 f"; this run is more than 25 C from the 297 C of the measurement") + ".")
         if steady and notes is not None:
