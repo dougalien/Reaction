@@ -193,6 +193,18 @@ class Scenario:
     # Si and Fe3+ on the two tetrahedral sites, endmembers chrysotile, greenalite, Mg-cronstedtite and hisingerite
     # (LS20 data, estimated by Leong and Shock 2020), instead of chrysotile-greenalite on three octahedral sites
     serpentine_fe3: bool = False
+    # magnetite as a kinetic product (with kinetics): it leaves the equilibrium assemblage and grows from a seed at
+    # the deposition rate of Oancherd et al. (2025), kp (C_Fe - C_Fe,eq); the seed (g per kg of water, as spheres of
+    # the given diameter, 5.2 g/cm3) stands in for nucleation, which is not modelled.  Activation energy of kp in
+    # kJ/mol (the source has none: 0 keeps the 297 C value at every temperature)
+    kinetic_magnetite: bool = False
+    magnetite_seed_g: float = 0.001
+    magnetite_seed_um: float = 1.0
+    magnetite_e_kj: float = 0.0
+    # magnetite-water interfacial energy, mJ/m2, for heterogeneous nucleation on the other kinetic minerals (Steefel
+    # and Van Cappellen 1990, Appendix II); 0 (default) = no nucleation, only the seed grows.  No measured value for
+    # magnetite is known to the app: it must be given
+    magnetite_sigma_mj: float = 0.0
     # read the pressure as depth in seawater (about 10 m per bar) and plot the kinetic run against it, for
     # a shell sinking through the water column
     depth_axis: bool = False
@@ -553,6 +565,13 @@ class Scenario:
                 out.append("the shell surface exponent must be between -1 and 1")
             if not (0.0 < self.surface_area_cm2_per_g <= 1e7):
                 out.append("the surface area must be above 0 and at most 10,000,000 cm2 per g")
+            if self.kinetic_magnetite and not (0.0 < self.magnetite_seed_g <= 1e3 and 0.0 < self.magnetite_seed_um <= 1e4
+                                               and 0.0 <= self.magnetite_e_kj <= 300.0
+                                               and 0.0 <= self.magnetite_sigma_mj <= 5000.0):
+                out.append("kinetic magnetite needs a seed above 0 g (at most 1000), a grain size above 0 um (at most "
+                           "10,000) an activation energy of 0-300 kJ/mol and an interfacial energy of 0-5000 mJ/m2")
+        elif self.kinetic_magnetite:
+            out.append("kinetic magnetite needs kinetics: the run must have a duration")
         if not (1.0 <= self.evaporate <= 10000.0):
             out.append("the evaporation factor must be between 1 (none) and 10000")
         elif self.evaporating and self.kinetics:
@@ -999,7 +1018,8 @@ def _coerce(key: str, value: Any) -> Any:
             raise ValueError(f"'{value}' is not ratio or temperature")
         return low
     if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "sulfate_apart", "minerals_form",
-               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids", "serpentine_fe3"):
+               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids", "serpentine_fe3",
+               "kinetic_magnetite"):
         if isinstance(value, str):
             low = value.strip().lower()
             if low in ("true", "yes", "on", "1", "allowed", "allow"):
@@ -1523,6 +1543,13 @@ FIELD_HELP = {
             "static and flow-through for comparison",
     "zoned_solids": "true = each step's minerals and solid solutions stay in the rock but no longer react, so "
                     "solid solutions keep the composition of each zone (Lichtner 2015); the fluid stays",
+    "kinetic_magnetite": "true (with kinetics) = magnetite grows from a seed at the measured deposition rate of "
+                         "Oancherd et al. (2025, about 297 C, preliminary) instead of forming at equilibrium",
+    "magnetite_seed_g": "kinetic magnetite: seed in g per kg of water (stands in for nucleation; default 0.001)",
+    "magnetite_seed_um": "kinetic magnetite: seed grain diameter in um (default 1)",
+    "magnetite_e_kj": "kinetic magnetite: activation energy of kp in kJ/mol (not measured; default 0)",
+    "magnetite_sigma_mj": "kinetic magnetite: magnetite-water interfacial energy in mJ/m2; above 0, magnetite also "
+                          "nucleates on the other kinetic minerals (Steefel and Van Cappellen 1990); 0 = seed only",
     "serpentine_fe3": "true (with solid solutions) = serpentine also takes Fe(III), on octahedral and tetrahedral "
                       "sites (Mg-cronstedtite and hisingerite endmembers)",
     "flush_fraction": "flush mode: the fraction of the fluid displaced by fresh starting fluid after each step "

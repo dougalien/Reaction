@@ -342,3 +342,88 @@ def seawater_rate_law(mineral: str, dong_aragonite: bool = False,
     if lab and mineral in ("calcite", "aragonite"):
         return SEAWATER_CARBONATE[f"{mineral}_lab"]
     return SEAWATER_CARBONATE.get(mineral)
+
+
+# ---- magnetite growth (a kinetic product) ----------------------------------------------------------------
+OANCHERD_KP_CM_S = 0.0005               # mean of 0.0009, 0.0004, 0.0003 cm/s (their Table 2)
+OANCHERD_T_C = 297.0                    # mean test-section temperature of the three trials (Table 1)
+OANCHERD_SOURCE = ("Oancherd et al. (2025, J. Nucl. Eng. Radiat. Sci. 11, 034504, Eq. 5, Table 2): magnetite "
+                   "deposition kp (C_Fe - C_Fe,eq), kp 0.0005 cm/s at about 297 C, pH25 9.7-9.9 (LiOH), first order "
+                   "assumed by the authors, preliminary and probably low (suspended particles counted as dissolved "
+                   "Fe); one temperature only, no activation energy")
+
+
+@dataclass(frozen=True)
+class DepositionLaw:
+    """Growth (or dissolution) of an Fe mineral on its own surface at a mass-transfer rate in the dissolved Fe:
+    d(g Fe deposited per cm2)/dt = kp (C_Fe - C_Fe,eq), with C in g Fe per cm3 of solution, the form of
+    Oancherd et al. (2025, Eq. 5).  C_Fe,eq is the dissolved Fe of the same fluid brought to saturation with
+    the mineral at fixed pH, redox and activity coefficients: every dissolved Fe species then scales by
+    Omega^(-1/n_Fe) (n_Fe Fe atoms per formula), so C_Fe,eq = C_Fe Omega^(-1/n_Fe) exactly.  The rate in moles
+    of the mineral per second is r = A kp C_Fe (1 - Omega^(-1/n_Fe)) / n_Fe, with A in cm2 and C in mol per cm3
+    (molality x the density of water at T and P, solutes' volume neglected); negative = grows (the sign
+    convention of the reactants).  The same kp is applied when the mineral is undersaturated (dissolution), an
+    extrapolation: the source measured deposition only.  ``e_kj`` scales kp from ``t_ref_c``; the source has
+    none (0 keeps kp constant, flagged)."""
+    kp_cm_s: float = OANCHERD_KP_CM_S
+    n_fe: float = 3.0
+    t_ref_c: float = OANCHERD_T_C
+    e_kj: float = 0.0
+    mineral: str = "magnetite"
+    source: str = OANCHERD_SOURCE
+    # nucleation (Steefel and Van Cappellen 1990, Appendix II); sigma 0 = none
+    sigma_j_m2: float = 0.0
+    molar_volume: float = 44.524e-6       # m3/mol, magnetite (HDNB78 row of OBIGT)
+    a_m: float = 3e-10
+    k_ad: float = 100.0
+    g_a_kj: float = 71.0
+
+    def kp(self, t_c: float) -> float:
+        return self.kp_cm_s * math.exp(-self.e_kj / R_KJ * (1.0 / (t_c + 273.15) - 1.0 / (self.t_ref_c + 273.15)))
+
+    def rate(self, spec: Speciation, area_m2: float, saturation: float | None = None) -> float:
+        if area_m2 <= 0.0 or saturation is None:
+            return 0.0
+        from .thermo import water
+        fe = sum(spec.totals.get(b, 0.0) for b in ("Fe+2", "Fe+3"))       # mol per kg water
+        if fe <= 0.0:
+            return 0.0
+        t_k = spec.temperature_c + 273.15
+        rho = water.density(t_k, spec.pressure_bar if spec.pressure_bar else 1.0, liquid=True) / 1000.0  # g/cm3
+        c = fe * rho / 1000.0                                               # mol per cm3
+        drive = 1.0 - 10.0 ** (-max(min(saturation, 300.0), -300.0) / self.n_fe)
+        return -area_m2 * 1e4 * self.kp(spec.temperature_c) * c * drive / self.n_fe
+
+
+    def nucleation_rate(self, spec: Speciation, substrate_m2: float,
+                        saturation: float | None) -> tuple[float, float]:
+        """Heterogeneous nucleation, Steefel and Van Cappellen (1990, GCA 54, 2657, Appendix II): half-sphere
+        nuclei on a substrate, J = J0 exp(-dG*/kT), dG* = pi v^2 sigma^3 / (3 (kT ln Omega)^2) (Eqn. II-6),
+        J0 = 4 pi A_s nu0 sigma (K_ad C a^2 L)^2 Omega^(1/(2 eta)) v / (a kT ln Omega) exp(-a^2 sigma / kT)
+        exp(-G_a / kT) (Eqns. II-7 to II-16 with C the mineral's mean concentration in the fluid in place of
+        C_sat Omega^(1/eta), Eqn. II-9), nu0 = kT/h.  Their simulation values: a = 3 A, K_ad = 100, G_a = 71
+        kJ/mol.  C = dissolved Fe / n_Fe (formula units), eta = n_Fe ions (the cations; an assumption for an
+        oxide).  Returns (nuclei per second over ``substrate_m2``, volume of one critical nucleus, m3:
+        a half sphere of radius r* = v sigma / (kT ln Omega), Eqn. II-5)."""
+        if self.sigma_j_m2 <= 0.0 or saturation is None or saturation <= 0.0 or substrate_m2 <= 0.0:
+            return 0.0, 0.0
+        from .thermo import water
+        kb, h_pl, n_av = 1.380649e-23, 6.62607015e-34, 6.02214076e23
+        t_k = spec.temperature_c + 273.15
+        kt = kb * t_k
+        ln_om = saturation * math.log(10.0)
+        sigma, a, v = self.sigma_j_m2, self.a_m, self.molar_volume / n_av
+        fe = sum(spec.totals.get(b, 0.0) for b in ("Fe+2", "Fe+3"))
+        rho = water.density(t_k, spec.pressure_bar if spec.pressure_bar else 1.0, liquid=True)    # kg/m3
+        c = fe * rho / self.n_fe                                       # mol formula units per m3
+        barrier = math.pi * v ** 2 * sigma ** 3 / (3.0 * (kt * ln_om) ** 2) / kt
+        log_j0 = (math.log(4.0 * math.pi * substrate_m2 * kt / h_pl * sigma)
+                  + 2.0 * math.log(max(self.k_ad * c * a ** 2 * n_av, 1e-300)) + ln_om / (2.0 * self.n_fe)
+                  + math.log(v / (a * kt * ln_om)) - a ** 2 * sigma / kt - self.g_a_kj * 1e3 / (8.314462618 * t_k))
+        j = math.exp(min(log_j0 - barrier, 700.0))
+        r_star = v * sigma / (kt * ln_om)
+        return j, 2.0 / 3.0 * math.pi * r_star ** 3
+
+
+def magnetite_deposition(e_kj: float = 0.0, sigma_mj_m2: float = 0.0) -> DepositionLaw:
+    return DepositionLaw(e_kj=e_kj, sigma_j_m2=sigma_mj_m2 * 1e-3)
