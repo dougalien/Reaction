@@ -32,7 +32,7 @@ from ..constants import WATER_MOLES_PER_KG
 from ..database import load_data0
 from ..database.model import Kind
 from ..equilibrium import REDOX_APART, System, redox_intermediates
-from ..kinetics import (olivine_avrami, MALVOISIN_T_RANGE_C, SeawaterCarbonateLaw, basalt_glass, olivine_serpentinization,
+from ..kinetics import (magnetite_deposition, olivine_avrami, MALVOISIN_T_RANGE_C, SeawaterCarbonateLaw, basalt_glass, olivine_serpentinization,
                         rate_law, seawater_rate_law)
 from ..network import ORGANIC_LIGANDS, PROTON, WATER, organic_held_apart
 from ..path import PathPoint, ReactionPath, Reactant, _composition_row, bulk_over, mineral_reactant
@@ -152,6 +152,9 @@ def bdot_range_note(sc: Scenario) -> str | None:
             "saturation curve and has no pressure term, so it is held at its 300 C value here. b-gamma "
             "(Helgeson, Kirkham and Flowers 1981) has a b that depends on temperature and pressure, tabulated "
             "to 500 C and 5 kbar; choose it under Activity model on the card.")
+
+KINETIC_MAGNETITE_BLOCKS = ("hematite", "maghemite", "goethite", "lepidocrocite")
+
 
 class EngineUnavailable(RuntimeError):
     """The thermodynamic data the engine needs could not be found."""
@@ -292,6 +295,10 @@ class Engine:
         if problems:
             raise ValueError("; ".join(problems))
         progress = progress or (lambda f, m: None)
+        if sc.kinetics and sc.kinetic_magnetite:
+            # the other Fe(III) oxides would otherwise take magnetite's place at once
+            sc = dataclasses.replace(sc, blocked_minerals=list(sc.blocked_minerals) + [
+                m for m in KINETIC_MAGNETITE_BLOCKS if m.lower() not in {b.lower() for b in sc.blocked_minerals}])
         if sc.transport:
             return self._transport(sc, progress)
         started = time.time()
@@ -817,6 +824,21 @@ class Engine:
                                         area_exponent=(1.0 if sc.burial and sc.sediment_column and law is not None
                                                        else sc.shell_area_exponent if shell else 2.0 / 3.0),
                                         speed=speed))
+        if sc.kinetics and sc.kinetic_magnetite:
+            law = magnetite_deposition(sc.magnetite_e_kj)
+            mw = self.db.molecular_weight("magnetite")
+            seed = sc.magnetite_seed_g / mw
+            area = 6.0 / (5.2e6 * sc.magnetite_seed_um * 1e-6) * sc.magnetite_seed_g   # m2: spheres, 5.2 g/cm3
+            out.append(mineral_reactant(system, "magnetite", seed, rates=(0.0, 0.0, 0.0), rate_law=law, area=area))
+            if notes is not None:
+                temps = [t for t, _p in sc.points()]
+                notes.append(f"Kinetic magnetite: {', '.join(KINETIC_MAGNETITE_BLOCKS)} kept from forming (no rates "
+                             f"for them; otherwise they form at once in magnetite's place). "
+                             f"Magnetite grows from a seed of {sc.magnetite_seed_g:g} g ({sc.magnetite_seed_um:g} um "
+                             f"spheres, {area:.3g} m2) at a deposition rate, {law.source}; activation energy "
+                             f"{sc.magnetite_e_kj:g} kJ/mol" + (" (none measured: kp held constant)" if not sc.magnetite_e_kj else "")
+                             + ("" if max(abs(t - 297.0) for t in temps) <= 25.0 else
+                                f"; this run is more than 25 C from the 297 C of the measurement") + ".")
         if steady and notes is not None:
             notes.append(f"No measured rate for {', '.join(steady)}: "
                          + ("brought to equilibrium in every cell instead." if column
