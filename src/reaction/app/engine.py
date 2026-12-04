@@ -975,6 +975,7 @@ class Engine:
                             pressure=lambda xi: sc.tp(xi / (last * step))[1],
                             suppress_minerals=suppress, flow_through=mode == "flow_through",
                             flush=sc.flush_fraction if mode == "flush" else 0.0,
+                            zoned=sc.zoned_solids,
                             # a sinking shell's mass is the result: at the general 0.03 the foram example ended
                             # 0.27 ug (5% of what dissolved) from its value as the tolerance goes to zero;
                             # 3e-4 brings that to about 0.03 ug, at about 4 times the run time
@@ -1447,6 +1448,20 @@ class Engine:
             minerals[name] = minerals.get(name, 0.0) + total
             for member, moles in members.items():
                 composition[f"{name}:{member}"] = moles / total if total > 0 else 0.0
+        # zoned (or flow-through) solid solutions: the mean composition of everything formed so far, earlier
+        # zones included; the composition above is then that of the outermost zone, kept as "rim"
+        for name, zones in getattr(point, "removed_solutions", {}).items():
+            members = dict(zones)
+            for member, moles in state.solid_solutions.get(name, {}).items():
+                members[member] = members.get(member, 0.0) + moles
+            total = sum(members.values())
+            if total <= 0:
+                continue
+            for member, moles in members.items():
+                key = f"{name}:{member}"
+                if key in composition:
+                    composition[f"rim {key}"] = composition[key]
+                composition[key] = moles / total
         rates = {}                                       # kinetic reactants: rate and share still there
         for r in kinetic or ():
             left = r.amount - point.reacted.get(r.name, 0.0)
@@ -1835,6 +1850,9 @@ def _catalog(db, runs: dict[str, dict], sc: Scenario) -> dict:
     for run in runs.values():
         for k in run.get("composition", {}):
             ss, member = k.split(":", 1)
+            if ss.startswith("rim "):
+                composition[k] = {"label": f"{pretty_mineral(member)} in {ss[4:]}, newest zone", "unit": "mole fraction"}
+                continue
             composition[k] = {"label": f"{pretty_mineral(member)} in {ss}", "unit": "mole fraction"}
     phases = {"salinity": {"label": "Salinity of the whole fluid", "unit": "wt% NaCl"},
               "vapour_share": {"label": "Vapour share of the fluid", "unit": "% by mass"},
