@@ -109,3 +109,56 @@ def test_chat():
     ch = interpret_rules("react seawater with basalt at 350 C with solid solutions", Scenario()).scenario_changes
     assert ch["solid_solutions"] is True
     assert interpret_rules("no solid solutions", Scenario()).scenario_changes["solid_solutions"] is False
+
+
+def test_site_model_activities():
+    """Two-site serpentine: each pure endmember has activity 1; a little Mg-cronstedtite in chrysotile goes as
+    x^2 (one Fe3+ on each kind of site), hisingerite as x^3 (two Fe3+ and a vacancy)."""
+    import numpy as np
+    from reaction.equilibrium import _SiteMix
+    from reaction.solidsolution import table as sst
+    ss = next(s for s in sst(fe3_serpentine=True) if s.name == "serpentine")
+    assert ss.endmembers == ("chrysotile", "greenalite", "Mg-cronstedtite", "hisingerite")
+    mx = _SiteMix.__new__(_SiteMix)
+
+    class _M:                                    # just what the constructor reads
+        ph_names = list(ss.endmembers)
+        nu_ph = np.eye(4)
+        logk_ph = np.zeros(4)
+    _SiteMix.__init__(mx, _M(), ss, [0, 1, 2, 3])
+    assert list(mx.n) == [3, 3, 2, 3]
+    for i in range(4):
+        assert mx.ln_activity(np.eye(4)[i])[i] == pytest.approx(0.0, abs=1e-12)
+    for i, k in ((2, 2), (3, 3)):
+        lo, hi = (mx.ln_activity(np.array([1 - x if j == 0 else (x if j == i else 0.0) for j in range(4)]))[i]
+                  for x in (1e-6, 1e-5))
+        assert (hi - lo) / math.log(10.0) == pytest.approx(k, abs=1e-3)
+
+
+def _fe3_card(**extra):
+    return Scenario(fluid="custom", analysis="Na 0.485\nCl 0.485\nH2 0.000001", units="molal", ph=7.0,
+                    t_start_c=230.0, t_end_c=230.0, p_start_bar=350.0, p_end_bar=350.0, steps=4,
+                    activity_model="bgamma", solid_solutions=True, isotopes=False,
+                    reactants=[{"name": "olivine fo62", "amount": 175.0, "unit": "g"}], **extra)
+
+
+def test_fe3_serpentine_budget(engine):
+    """With Fe(III) in serpentine the iron adds up and the H2 made equals half the Fe(III) formed; holding the
+    Fe(III) endmembers back gives the chrysotile-greenalite result."""
+    run = engine.run(_fe3_card(serpentine_fe3=True))["modes"]["static"]
+    c, mn = ({k: v[-1] for k, v in run[key].items() if v[-1]} for key in ("composition", "minerals"))
+    srp = mn["serpentine"]
+    assert all(run["minerals"]["serpentine"][1:]) and not any(run["minerals"].get("fayalite", [])[1:])
+    cro, his, gre = (c.get(f"serpentine:{k}", 0.0) for k in ("Mg-cronstedtite", "hisingerite", "greenalite"))
+    fe3 = 2 * mn.get("magnetite", 0.0) + 2 * srp * (cro + his)
+    fe = 3 * mn.get("magnetite", 0.0) + srp * (3 * gre + 2 * cro + 2 * his) + \
+        mn.get("ferroan brucite", 0.0) * c.get("ferroan brucite:ferrous hydroxide", 0.0)
+    m_ol = 0.62 * engine.db.molecular_weight("forsterite") + 0.38 * engine.db.molecular_weight("fayalite")
+    assert fe == pytest.approx(175.0 / m_ol * 0.76, rel=1e-3)
+    assert cro > 1e-3
+    assert run["species"]["H2"][-1] * run["properties"]["water_kg"][-1] == pytest.approx(fe3 / 2, rel=2e-3)
+    plain = engine.run(_fe3_card())["modes"]["static"]
+    held = engine.run(_fe3_card(serpentine_fe3=True, blocked_minerals=["Mg-cronstedtite", "hisingerite"]))["modes"]["static"]
+    assert held["minerals"]["magnetite"][-1] == pytest.approx(plain["minerals"]["magnetite"][-1], rel=1e-6)
+    assert held["composition"]["serpentine:greenalite"][-1] == pytest.approx(
+        plain["composition"]["serpentine:greenalite"][-1], rel=1e-6)

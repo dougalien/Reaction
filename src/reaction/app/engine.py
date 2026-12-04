@@ -651,7 +651,7 @@ class Engine:
             if "H2S" not in hold:
                 hold.append("H2S")
         blocked = {b.lower() for b in sc.blocked_minerals}
-        mixes = [ss for ss in solid_solution_table() if ss.name not in blocked] \
+        mixes = [ss for ss in solid_solution_table(fe3_serpentine=sc.serpentine_fe3) if ss.name not in blocked] \
             if sc.solid_solutions and sc.minerals_form else []
         sorb = sorption_for(sc)
         system = System(db, [b for b in basis if b not in hold], activity_model=sc.activity_model,

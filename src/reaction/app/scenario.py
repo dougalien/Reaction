@@ -189,6 +189,10 @@ class Scenario:
     # SAND2015-7985, kinetic solid solutions); the fluid and gas stay, unlike flow-through.  Solid-solution
     # compositions are then the mean of all zones, with the newest zone also given ("rim")
     zoned_solids: bool = False
+    # serpentine with Fe(III) (with solid solutions): Mg, Fe2+, Fe3+ and vacancies on the three octahedral sites and
+    # Si and Fe3+ on the two tetrahedral sites, endmembers chrysotile, greenalite, Mg-cronstedtite and hisingerite
+    # (LS20 data, estimated by Leong and Shock 2020), instead of chrysotile-greenalite on three octahedral sites
+    serpentine_fe3: bool = False
     # read the pressure as depth in seawater (about 10 m per bar) and plot the kinetic run against it, for
     # a shell sinking through the water column
     depth_axis: bool = False
@@ -995,7 +999,7 @@ def _coerce(key: str, value: Any) -> Any:
             raise ValueError(f"'{value}' is not ratio or temperature")
         return low
     if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "sulfate_apart", "minerals_form",
-               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids"):
+               "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids", "serpentine_fe3"):
         if isinstance(value, str):
             low = value.strip().lower()
             if low in ("true", "yes", "on", "1", "allowed", "allow"):
@@ -1519,6 +1523,8 @@ FIELD_HELP = {
             "static and flow-through for comparison",
     "zoned_solids": "true = each step's minerals and solid solutions stay in the rock but no longer react, so "
                     "solid solutions keep the composition of each zone (Lichtner 2015); the fluid stays",
+    "serpentine_fe3": "true (with solid solutions) = serpentine also takes Fe(III), on octahedral and tetrahedral "
+                      "sites (Mg-cronstedtite and hisingerite endmembers)",
     "flush_fraction": "flush mode: the fraction of the fluid displaced by fresh starting fluid after each step "
                       "(1 = all of it, default)",
     "blocked_minerals": "list of mineral names that may not precipitate (kinetically blocked)",
