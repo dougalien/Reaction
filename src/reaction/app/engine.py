@@ -32,7 +32,7 @@ from ..constants import WATER_MOLES_PER_KG
 from ..database import load_data0
 from ..database.model import Kind
 from ..equilibrium import REDOX_APART, System, redox_intermediates
-from ..kinetics import (magnetite_deposition, olivine_avrami, MALVOISIN_T_RANGE_C, SeawaterCarbonateLaw, basalt_glass, olivine_serpentinization,
+from ..kinetics import (SolidSolutionGrowth, magnetite_deposition, olivine_avrami, MALVOISIN_T_RANGE_C, SeawaterCarbonateLaw, basalt_glass, olivine_serpentinization,
                         rate_law, seawater_rate_law)
 from ..network import ORGANIC_LIGANDS, PROTON, WATER, organic_held_apart
 from ..path import PathPoint, ReactionPath, Reactant, _composition_row, bulk_over, mineral_reactant
@@ -154,6 +154,9 @@ def bdot_range_note(sc: Scenario) -> str | None:
             "to 500 C and 5 kbar; choose it under Activity model on the card.")
 
 KINETIC_MAGNETITE_BLOCKS = ("hematite", "maghemite", "goethite", "lepidocrocite")
+# kinetic solid solutions: name, endmembers, sites, the mineral whose Palandri and Kharaka (2004) constants are used
+KINETIC_SOLID_SOLUTIONS = (("serpentine", ("chrysotile", "greenalite"), 3.0, "chrysotile"),
+                           ("ferroan brucite", ("brucite", "ferrous hydroxide"), 1.0, "brucite"))
 
 
 class EngineUnavailable(RuntimeError):
@@ -830,6 +833,7 @@ class Engine:
             seed = sc.magnetite_seed_g / mw
             area = 6.0 / (5.2e6 * sc.magnetite_seed_um * 1e-6) * sc.magnetite_seed_g   # m2: spheres, 5.2 g/cm3
             mag = mineral_reactant(system, "magnetite", seed, rates=(0.0, 0.0, 0.0), rate_law=law, area=area)
+            mag.product = True
             if sc.magnetite_sigma_mj > 0:            # the seed as spheres of its size, nuclei added to them
                 mag.molar_volume = law.molar_volume
                 mag.particles = seed * law.molar_volume / (math.pi / 6.0 * (sc.magnetite_seed_um * 1e-6) ** 3)
@@ -847,6 +851,21 @@ class Engine:
                                 f"measured value for magnetite)" if sc.magnetite_sigma_mj > 0 else "; no nucleation")
                              + ("" if max(abs(t - 297.0) for t in temps) <= 25.0 else
                                 f"; this run is more than 25 C from the 297 C of the measurement") + ".")
+        if sc.kinetics and sc.kinetic_serpentine:
+            for ss_name, members, sites, pk in KINETIC_SOLID_SOLUTIONS:
+                law0 = rate_law(pk)
+                for m in members:
+                    if m not in system.net.phase_names:
+                        continue
+                    g = SolidSolutionGrowth(m, members, sites, law0)
+                    rx = mineral_reactant(system, m, 1e-12, rates=(0.0, 0.0, 0.0), rate_law=g, area=0.0)
+                    rx.product = True
+                    out.append(rx)
+                if notes is not None:
+                    notes.append(f"{ss_name.capitalize()} ({', '.join(members)}) grows at a rate on the surface of the "
+                                 f"minerals reacting (Lichtner 2015 kinetic solid solution, ideal on {sites:g} sites), "
+                                 f"with the {pk} constants of Palandri and Kharaka (2004) run as growth: a legacy "
+                                 f"assumption (they were measured for dissolution). It does not dissolve again.")
         if steady and notes is not None:
             notes.append(f"No measured rate for {', '.join(steady)}: "
                          + ("brought to equilibrium in every cell instead." if column

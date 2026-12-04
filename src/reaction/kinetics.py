@@ -427,3 +427,54 @@ class DepositionLaw:
 
 def magnetite_deposition(e_kj: float = 0.0, sigma_mj_m2: float = 0.0) -> DepositionLaw:
     return DepositionLaw(e_kj=e_kj, sigma_j_m2=sigma_mj_m2 * 1e-3)
+
+
+
+# ---- kinetic solid solutions (Lichtner 2015) ----------------------------------------------------------------
+@dataclass(frozen=True)
+class SolidSolutionGrowth:
+    """One endmember of a solid solution that grows at a rate (Lichtner 2015, SAND2015-7985, end-member
+    formulation, sect. 2.3-2.5): the solid solution as a whole grows at r = A k(T) (1 - Omega_ss) (``law``'s
+    mechanisms, moles of formula units per second), its increment taking the composition set by the fluid at
+    that moment, x_i proportional to (Q_i/K_i)^(1/sites) (ideal mixing on ``sites`` sites, exchange equilibrium,
+    eqs. 2.4.2-2.4.3); Omega_ss = (sum_i (Q_i/K_i)^(1/sites))^sites is 1 where the solid solution is saturated.
+    This endmember takes the share x_i / sum x of the rate.  It grows on the surface of the other kinetic
+    minerals it replaces (``on_substrate``: A is their surface, not its own); below saturation it does not
+    dissolve (dissolution at fixed composition is not modelled), so the rate is zero there."""
+    member: str
+    members: tuple[str, ...]
+    sites: float
+    law: RateLaw
+    on_substrate: bool = True
+
+    @property
+    def source(self) -> str:
+        return ("Lichtner (2015) kinetic solid solution with the rate constants of " + self.law.source
+                + " run as growth (legacy assumption: measured for dissolution)")
+
+    def log_omega(self, spec: Speciation) -> float | None:
+        x = [10.0 ** (min(spec.saturation[m], 300.0) / self.sites) for m in self.members if m in spec.saturation]
+        return self.sites * math.log10(sum(x)) if x and sum(x) > 0 else None
+
+    def rate(self, spec: Speciation, area_m2: float, saturation: float | None = None, present: float = 0.0,
+             floor: float = 0.0) -> float:
+        """Moles of this endmember per second (negative = grows).  Below saturation the solid solution dissolves at
+        the same constant, scaled by present / (present + floor) so that what was never grown cannot dissolve (the
+        rate goes smoothly to zero at saturation, which the implicit time step needs), in the fluid's proportions
+        (Lichtner's fixed-composition dissolution is not modelled: a small error near saturation)."""
+        if area_m2 <= 0.0:
+            return 0.0
+        x = {}
+        for m in self.members:
+            si = spec.saturation.get(m)
+            if si is not None:
+                x[m] = 10.0 ** (min(si, 300.0) / self.sites)
+        total = sum(x.values())
+        if self.member not in x or total <= 0.0:
+            return 0.0
+        omega = min(total ** self.sites, 1e300)
+        r = -area_m2 * self.law.far_from_equilibrium(spec) * (omega - 1.0) * x[self.member] / total
+        if omega < 1.0:
+            p = max(present, 0.0)
+            r *= p / (p + floor) if p + floor > 0 else 0.0
+        return r

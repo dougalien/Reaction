@@ -205,6 +205,10 @@ class Scenario:
     # and Van Cappellen 1990, Appendix II); 0 (default) = no nucleation, only the seed grows.  No measured value for
     # magnetite is known to the app: it must be given
     magnetite_sigma_mj: float = 0.0
+    # serpentine (chrysotile-greenalite) and ferroan brucite grow at a rate (with kinetics) instead of at once: Lichtner
+    # (2015) kinetic solid solutions on the surface of the reacting minerals, with Palandri and Kharaka (2004)
+    # dissolution constants of chrysotile and brucite run as growth (legacy assumption, flagged)
+    kinetic_serpentine: bool = False
     # read the pressure as depth in seawater (about 10 m per bar) and plot the kinetic run against it, for
     # a shell sinking through the water column
     depth_axis: bool = False
@@ -570,8 +574,8 @@ class Scenario:
                                                and 0.0 <= self.magnetite_sigma_mj <= 5000.0):
                 out.append("kinetic magnetite needs a seed above 0 g (at most 1000), a grain size above 0 um (at most "
                            "10,000) an activation energy of 0-300 kJ/mol and an interfacial energy of 0-5000 mJ/m2")
-        elif self.kinetic_magnetite:
-            out.append("kinetic magnetite needs kinetics: the run must have a duration")
+        elif self.kinetic_magnetite or self.kinetic_serpentine:
+            out.append("kinetic magnetite or serpentine needs kinetics: the run must have a duration")
         if not (1.0 <= self.evaporate <= 10000.0):
             out.append("the evaporation factor must be between 1 (none) and 10000")
         elif self.evaporating and self.kinetics:
@@ -1019,7 +1023,7 @@ def _coerce(key: str, value: Any) -> Any:
         return low
     if key in ("gas_phase", "kinetics", "solid_solutions", "isotopes", "clay_edges", "redox_apart", "sulfate_apart", "minerals_form",
                "energy", "depth_axis", "sinking", "burial", "sediment_column", "olivine_avrami", "zoned_solids", "serpentine_fe3",
-               "kinetic_magnetite"):
+               "kinetic_magnetite", "kinetic_serpentine"):
         if isinstance(value, str):
             low = value.strip().lower()
             if low in ("true", "yes", "on", "1", "allowed", "allow"):
@@ -1548,6 +1552,8 @@ FIELD_HELP = {
     "magnetite_seed_g": "kinetic magnetite: seed in g per kg of water (stands in for nucleation; default 0.001)",
     "magnetite_seed_um": "kinetic magnetite: seed grain diameter in um (default 1)",
     "magnetite_e_kj": "kinetic magnetite: activation energy of kp in kJ/mol (not measured; default 0)",
+    "kinetic_serpentine": "true (with kinetics) = serpentine and ferroan brucite grow at a rate (Lichtner 2015 kinetic "
+                          "solid solutions, Palandri and Kharaka 2004 constants run as growth, flagged) instead of at once",
     "magnetite_sigma_mj": "kinetic magnetite: magnetite-water interfacial energy in mJ/m2; above 0, magnetite also "
                           "nucleates on the other kinetic minerals (Steefel and Van Cappellen 1990); 0 = seed only",
     "serpentine_fe3": "true (with solid solutions) = serpentine also takes Fe(III), on octahedral and tetrahedral "

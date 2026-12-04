@@ -32,6 +32,8 @@ supersaturated, at its rate.
 from __future__ import annotations
 
 import math
+import os
+_DEBUG = bool(os.environ.get('REACTION_DEBUG_KINETIC'))
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
@@ -78,6 +80,7 @@ class Reactant:
     molar_volume: float = 0.0
     nuclei: float = 0.0
     nuclei_volume: float = 0.0            # m3: the critical nuclei, before they grow
+    product: bool = False                 # a kinetic product (grows from the fluid), not a substrate for others
 
     @property
     def kinetic(self) -> bool:
@@ -297,6 +300,10 @@ class ReactionPath:
             if getattr(r.rate_law, "needs_progress", False):
                 rate = r.rate_law.rate_progress(state.speciation, done / r.amount if r.amount > 0 else 1.0,
                                                 r.amount)
+            elif getattr(r.rate_law, "on_substrate", False):        # grows on the minerals it replaces
+                substrate = sum(o.surface(reacted.get(o.name, 0.0)) for o in self.kinetic if not o.product)
+                rate = r.rate_law.rate(state.speciation, substrate, None, present=r.amount - done,
+                                       floor=self._product_floor())
             else:
                 rate = r.rate_law.rate(state.speciation, r.surface(done), sat.get(r.mineral) if r.mineral else None)
             out[r.name] = rate / r.speed(done) if r.speed is not None else rate
@@ -335,7 +342,7 @@ class ReactionPath:
                 untouched = all(n[k] == n0[k] for k in n if k != r.name)
                 f0 = (n0[r.name] - explicit[r.name]) if untouched else residual(r, n0[r.name])
                 scale = max(abs(r.amount), abs(n0[r.name]), 1e-300)
-                if abs(f0) <= 1e-14 * scale:
+                if abs(f0) <= 1e-14 * scale or (r.product and abs(f0) <= 1e-3 * self._product_floor()):
                     new = n0[r.name]
                 else:
                     far = min(n0[r.name] - f0, r.amount)    # the explicit step; never more than there is
@@ -391,8 +398,10 @@ class ReactionPath:
             rates = self._kinetic_rates(state_with(trial), trial)
             return x - base - dt * np.array([rates[k] for k in names])
 
+        floor = np.array([self._product_floor() if r.product else 0.0 for r in self.kinetic])
+
         def tol(x):
-            return 1e-3 * np.maximum(np.abs(x - base), 1e-6 * np.abs(x)) + 1e-14 * np.abs(amount)
+            return 1e-3 * np.maximum(np.abs(x - base), 1e-6 * np.abs(x)) + 1e-14 * np.abs(amount) + 1e-3 * floor
 
         x = base.copy() if start is None else np.array([start[k] for k in names])
         try:
@@ -418,11 +427,20 @@ class ReactionPath:
                         break
                     step *= 0.5
                 else:
+                    if _DEBUG:
+                        print("NEWTON-HALVE-FAIL", dict(zip(names, np.round(np.abs(f) / tol(x), 2))), flush=True)
                     return None
                 x, f = xn, fn
-        except (SpeciationError, np.linalg.LinAlgError):
+        except (SpeciationError, np.linalg.LinAlgError) as exc:
+            if _DEBUG:
+                print("NEWTON-EXC", type(exc).__name__, str(exc)[:80], flush=True)
             return None
+        if _DEBUG:
+            print("NEWTON-8", dict(zip(names, np.round(np.abs(f) / tol(x), 2))), flush=True)
         return None
+
+    def _product_floor(self) -> float:
+        return 1e-9 * sum(abs(r.amount) for r in self.kinetic if not r.product)
 
     def _step_error(self, n0: dict[str, float], n1: dict[str, float], explicit: dict[str, float],
                     st1: EquilibriumState) -> float:
@@ -432,11 +450,19 @@ class ReactionPath:
         whatever its length, so a reaction there does not count."""
         sat = st1.speciation.saturation
         worst = 0.0
+        # a floor of a billionth of the rock reacting: a kinetic product growing from almost nothing (a seed, a
+        # solid solution just formed) would otherwise force steps of seconds for changes no one can see
+        floor = self._product_floor()
         for r in self.kinetic:
             if r.mineral and abs(sat.get(r.mineral, -99.0)) < 0.02:
                 continue
+            if hasattr(r.rate_law, "log_omega") and r.product:
+                lo = r.rate_law.log_omega(st1.speciation)
+                if lo is not None and abs(lo) < 0.02:     # the solid solution sits at saturation
+                    continue
             allowed = self.kinetic_tol * (abs(n1[r.name] - n0[r.name]) + 0.3 * abs(n1[r.name]))
-            worst = max(worst, 0.5 * abs(n1[r.name] - explicit[r.name]) / (allowed + 1e-14 * r.amount))
+            worst = max(worst, 0.5 * abs(n1[r.name] - explicit[r.name]) / (allowed + 1e-14 * r.amount
+                                                                            + (floor if r.product else 0.0)))
         return worst
 
     def _kinetic_step(self, xi0: float, st0: EquilibriumState, n0: dict[str, float],
@@ -450,7 +476,7 @@ class ReactionPath:
         if h is None:
             rates0 = self._kinetic_rates(st0, n0)
             h = min([0.01 * abs(r.amount) / abs(rates0[r.name]) for r in self.kinetic
-                     if rates0[r.name] != 0.0] + [1e-4 * span])
+                     if rates0[r.name] != 0.0 and not r.product] + [1e-4 * span])
         x, st, n = xi0, st0, n0
         reacted: dict = {}
         while x < xi1 - 1e-12 * span:
@@ -485,7 +511,7 @@ class ReactionPath:
             rate = getattr(r.rate_law, "nucleation_rate", None)
             if rate is None or r.particles is None:
                 continue
-            substrate = sum(o.surface(reacted.get(o.name, 0.0)) for o in self.kinetic if o is not r)
+            substrate = sum(o.surface(reacted.get(o.name, 0.0)) for o in self.kinetic if not o.product)
             sat = state.speciation.saturation.get(r.mineral) if r.mineral else None
             j, v_nucleus = rate(state.speciation, substrate, sat)
             new = j * dt
