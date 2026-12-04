@@ -148,6 +148,7 @@ def test_fe3_serpentine_budget(engine):
     run = engine.run(_fe3_card(serpentine_fe3=True))["modes"]["static"]
     c, mn = ({k: v[-1] for k, v in run[key].items() if v[-1]} for key in ("composition", "minerals"))
     srp = mn["serpentine"]
+    assert all(run["minerals"]["serpentine"][1:]) and not any(run["minerals"].get("fayalite", [])[1:])
     cro, his, gre = (c.get(f"serpentine:{k}", 0.0) for k in ("Mg-cronstedtite", "hisingerite", "greenalite"))
     fe3 = 2 * mn.get("magnetite", 0.0) + 2 * srp * (cro + his)
     fe = 3 * mn.get("magnetite", 0.0) + srp * (3 * gre + 2 * cro + 2 * his) + \
