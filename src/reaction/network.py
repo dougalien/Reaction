@@ -151,8 +151,9 @@ class Network:
     def __init__(self, db: ThermoDatabase, basis: list[str], *,
                  switches: dict[str, str] | None = None,
                  decoupled: tuple[str, ...] = (),
-                 suppress=(), suppress_phases=(), pitzer_dat: bool = False):
+                 suppress=(), suppress_phases=(), pitzer_dat: bool = False, optional=()):
         self.db = db
+        optional = set(optional)
         switches = dict(switches or {})
         if WATER not in basis or PROTON not in basis:
             raise NetworkError("the basis must contain H2O and H+")
@@ -230,6 +231,8 @@ class Network:
         # species and minerals with only pitzer.dat data (phreeqc_pitzer.add_pitzer_dat_only) belong to the
         # Pitzer model alone
         def own_data(sp):
+            if sp.subtype == "optional":             # data/optional_aq.csv: only when a card names them
+                return sp.name in optional
             return pitzer_dat or sp.subtype != "pitzer_dat"
 
         for sp in db.of_kind(Kind.AUX_BASIS, Kind.AQUEOUS):

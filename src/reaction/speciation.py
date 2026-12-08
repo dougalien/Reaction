@@ -276,6 +276,7 @@ def speciate(
     max_outer: int = 200,
     max_inner: int = 200,
     verbose: bool = False,
+    optional=(),
 ) -> Speciation:
     """Solve the speciation of a fluid.
 
@@ -333,7 +334,7 @@ def speciate(
     try:
         net = Network(db, core, switches=switches, decoupled=tuple(decoupled),
                       suppress=suppress, suppress_phases=suppress_phases,
-                      pitzer_dat=activity_model == "pitzer")
+                      pitzer_dat=activity_model == "pitzer", optional=optional)
     except NetworkError as exc:
         raise SpeciationError(str(exc)) from exc
     for d in decoupled:                  # an organic ligand given its own total carries its acids and complexes

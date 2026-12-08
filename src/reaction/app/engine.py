@@ -657,7 +657,7 @@ class Engine:
         system = System(db, [b for b in basis if b not in hold], activity_model=sc.activity_model,
                         gas_phase=sc.gas_phase, hold_apart=hold, solid_solutions=mixes,
                         sorption=sorb if sorb.active else None,
-                        suppress=list(inter) + organic_held_apart(db, hold))
+                        suppress=list(inter) + organic_held_apart(db, hold), optional=sc.optional_species)
         apart = sc.redox_apart or sulfate_only
         bulk0 = bulk_over(system, sp0) if apart else dict(sp0.component_totals)
         for b in basis:
@@ -882,7 +882,8 @@ class Engine:
         def solve(balance_on=None):
             if kind != "couple":
                 return speciate(db, fluid.measured_t_c, constraints, redox=redox, suppress=suppress,
-                                pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model)
+                                pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model,
+                                optional=sc.optional_species)
             own = dict(constraints)
             partner = analysis.REDOX[arg]
             if partner is not None:
@@ -890,9 +891,11 @@ class Engine:
                 own[partner] = Molal(rest)
             own[arg] = Molal(molal[arg])
             first = speciate(db, fluid.measured_t_c, own, redox=Couple(arg), suppress=suppress,
-                             pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model)
+                             pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model,
+                             optional=sc.optional_species)
             return speciate(db, fluid.measured_t_c, constraints, redox=LogFO2(first.log_fo2), suppress=suppress,
-                            pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model)
+                            pressure_bar=fluid.measured_p_bar, balance_on=balance_on, activity_model=sc.activity_model,
+                            optional=sc.optional_species)
         notes = list(read.notes)
         sp = solve()
         if kind != "none":

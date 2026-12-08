@@ -398,6 +398,25 @@ def eq36_name_to_obigt(name: str) -> str:
     return name
 
 
+# Aqueous species that are not in OBIGT and enter a run only when a card asks for them (Species.subtype =
+# OPTIONAL; Network(optional=...)); data and sources in data/optional_aq.csv and data/optional_aq.md
+OPTIONAL = "optional"
+OPTIONAL_AQ = Path(__file__).resolve().parent.parent / "data" / "optional_aq.csv"
+
+
+def add_optional_species(data) -> list[str]:
+    """Add the rows of data/optional_aq.csv that the loaded OBIGT data lack; returns their names."""
+    if not OPTIONAL_AQ.exists():
+        return []
+    extra = load_obigt(OPTIONAL_AQ.parent, (OPTIONAL_AQ.name,))
+    added = []
+    for key, sp in extra.species.items():
+        if key not in data.species:
+            data.species[key] = sp
+            added.append(sp.name)
+    return added
+
+
 PRESETS = {
     # newest curated data win: SLOP98 supplies extra species, SUPCRT92 the classic minerals,
     # the maintained inorganic_* files override both, and the Berman (1988 and later) dataset
@@ -419,7 +438,11 @@ def load_eos_database(obigt_dir: str | Path, preset: str = "current",
     4.0 (ions) or 3.0 (neutrals).
     """
     data = load_obigt(obigt_dir, PRESETS[preset])
+    optional = add_optional_species(data)
     db = build_eos_database(data, masters=masters, title=f"OBIGT/HKF ({preset})")
+    for name in optional:
+        if name in db.species:
+            db.species[name].subtype = OPTIONAL
     if "Berman" in data.missing:
         db.data_notes.append(
             "The Berman mineral data are missing from the data folder, so the older Helgeson "
