@@ -42,7 +42,7 @@ class System:
     def __init__(self, db: ThermoDatabase, basis: list[str], *,
                  switches: dict[str, str] | None = None, suppress=(), suppress_phases=(),
                  activity_model: str = "bdot", ph_scale: str = "nbs", gas_phase: bool = False,
-                 hold_apart=(), solid_solutions=(), sorption=None):
+                 hold_apart=(), solid_solutions=(), sorption=None, optional=()):
         basis = [WATER, PROTON] + [b for b in basis if b not in (WATER, PROTON)]
         # a species in the basis that is not a strict basis species (CH4 from a speciation that held it
         # apart) is a component of its own
@@ -53,9 +53,10 @@ class System:
         try:
             self.net = Network(db, basis, switches=switches, suppress=suppress,
                                suppress_phases=suppress_phases, decoupled=tuple(hold_apart),
-                               pitzer_dat=activity_model == "pitzer")
+                               pitzer_dat=activity_model == "pitzer", optional=optional)
         except NetworkError as exc:
             raise EquilibriumError(str(exc)) from exc
+        self.optional = tuple(optional)
         for d in hold_apart:                         # its gas and its redox family follow it
             tie_family(self.net, db, d)
         self.db = db
